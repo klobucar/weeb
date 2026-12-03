@@ -177,7 +177,7 @@ func TestProbeLegacyServer(t *testing.T) {
 	}
 	want := map[string]auditGrade{
 		"tls1.0": gradeFail, "tls1.1": gradeFail, "tls1.2": gradePass, "tls1.3": gradeWarn,
-		"weak_ciphers": gradeFail, "forward_secrecy": gradeWarn,
+		"weak_ciphers": gradeFail, "forward_secrecy": gradeWarn, "cbc_ciphers": gradeWarn,
 		"certificate":   gradeFail, // httptest's cert isn't in the system roots
 		"http_redirect": gradePass,
 		"hsts":          gradePass, "nosniff": gradePass,
@@ -199,7 +199,8 @@ func TestProbeLegacyServer(t *testing.T) {
 	}
 }
 
-// Go's defaults are a modern server: TLS 1.2+, ECDHE AEAD suites only.
+// Go's defaults are a modern server: TLS 1.2+, ECDHE only. They still take
+// the ECDHE AES-CBC suites on TLS 1.2, which earns the CBC heads-up.
 func TestProbeModernServer(t *testing.T) {
 	tg := probeServers(t, &tls.Config{}, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "plain hello") // no upgrade
@@ -210,7 +211,7 @@ func TestProbeModernServer(t *testing.T) {
 	}
 	want := map[string]auditGrade{
 		"tls1.0": gradePass, "tls1.1": gradePass, "tls1.2": gradePass, "tls1.3": gradePass,
-		"weak_ciphers": gradePass, "forward_secrecy": gradePass,
+		"weak_ciphers": gradePass, "forward_secrecy": gradePass, "cbc_ciphers": gradeWarn,
 		"http_redirect": gradeFail,
 		"headers":       gradeFail, // untrusted cert and no -k: headers not fetched
 	}
@@ -242,6 +243,44 @@ func TestProbeModernServer(t *testing.T) {
 	}
 	if b, err := json.Marshal(rep); err != nil || !strings.Contains(string(b), `"sections"`) {
 		t.Errorf("json: %v %s", err, b)
+	}
+}
+
+// A server on the Mozilla Intermediate list (ECDHE with AES-GCM or
+// ChaCha20-Poly1305 on TLS 1.2) passes the CBC check.
+func TestProbeAEADOnlyServer(t *testing.T) {
+	tg := probeServers(t, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		CipherSuites: []uint16{
+			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+		},
+	}, nil)
+	rep, err := probe(tg, probeOptions{timeout: 5 * time.Second, insecure: true}, testProbeClient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := probeGrades(rep)
+	for _, id := range []string{"weak_ciphers", "forward_secrecy", "cbc_ciphers"} {
+		if got[id] != gradePass {
+			t.Errorf("%s = %s, want pass", id, got[id])
+		}
+	}
+}
+
+func TestProbeCBCSuite(t *testing.T) {
+	for name, want := range map[string]bool{
+		"TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA":          true,
+		"TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256":     true,
+		"TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA":         false, // weak_ciphers' job
+		"TLS_RSA_WITH_AES_128_CBC_SHA":                false, // forward_secrecy's job
+		"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256":       false,
+		"TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256": false,
+	} {
+		if got := probeCBCSuite(name); got != want {
+			t.Errorf("probeCBCSuite(%s) = %v, want %v", name, got, want)
+		}
 	}
 }
 

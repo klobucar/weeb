@@ -21,7 +21,7 @@ import (
 
 // `weeb probe HOST` is a one-shot transport-security report for a site. It
 // asks the server, one handshake per question, which TLS versions it accepts,
-// whether it still takes RC4/3DES or static-RSA cipher suites, and what
+// whether it still takes RC4/3DES, static-RSA or CBC cipher suites, and what
 // certificate it presents; it walks the plain-http entry point to see whether
 // it upgrades to https; and it grades the https page's security headers the
 // way `weeb audit` does. Every check is an auditFinding, so the table, --json
@@ -248,6 +248,16 @@ func probeWeakSuite(name string) bool {
 
 func probeStaticRSASuite(name string) bool { return strings.HasPrefix(name, "TLS_RSA_") }
 
+// probeCBCSuite matches the ECDHE suites in CBC mode, AES-CBC with HMAC-SHA1
+// or SHA-256. They aren't broken, but they fall outside both NSA guidance
+// (2021's "Eliminating Obsolete TLS Protocol Configurations" and CNSA, which
+// list only GCM suites) and Mozilla's Intermediate profile, the one certbot
+// follows: AEAD suites only, AES-GCM or ChaCha20-Poly1305. Static RSA and
+// 3DES have checks of their own.
+func probeCBCSuite(name string) bool {
+	return strings.HasPrefix(name, "TLS_ECDHE_") && strings.Contains(name, "_CBC_") && !probeWeakSuite(name)
+}
+
 var probeVersions = []uint16{tls.VersionTLS10, tls.VersionTLS11, tls.VersionTLS12, tls.VersionTLS13}
 
 // probeTLSRun is the raw outcome of every handshake a probe makes.
@@ -256,6 +266,7 @@ type probeTLSRun struct {
 	versions  []probeAttempt // one per probeVersions entry
 	weak      probeAttempt   // only RC4 and 3DES suites offered
 	staticRSA probeAttempt   // only static-RSA key exchange offered
+	cbc       probeAttempt   // only ECDHE AES-CBC suites offered
 }
 
 // runProbeTLS makes every handshake concurrently.
@@ -293,13 +304,14 @@ func runProbeTLS(t probeTargets, timeout time.Duration) probeTLSRun {
 	}
 	wg.Go(func() { run.weak = probeHandshake(t.addr, legacy(probeSuites(probeWeakSuite)), timeout) })
 	wg.Go(func() { run.staticRSA = probeHandshake(t.addr, legacy(probeSuites(probeStaticRSASuite)), timeout) })
+	wg.Go(func() { run.cbc = probeHandshake(t.addr, legacy(probeSuites(probeCBCSuite)), timeout) })
 	wg.Wait()
 	return run
 }
 
 // reachable reports whether any handshake got as far as a TCP connection.
 func (r probeTLSRun) reachable() bool {
-	if r.main.dialed || r.weak.dialed || r.staticRSA.dialed {
+	if r.main.dialed || r.weak.dialed || r.staticRSA.dialed || r.cbc.dialed {
 		return true
 	}
 	for _, v := range r.versions {
@@ -371,6 +383,10 @@ func (r *probeReport) tlsSection(run probeTLSRun, host string) probeSection {
 			"accepts %s: static RSA key exchange, so a stolen key decrypts recorded traffic",
 			"rejects static RSA key exchange",
 			"remove the TLS_RSA_* suites so every handshake uses ECDHE"),
+		probeSuiteFinding("cbc_ciphers", "AEAD ciphers", run.cbc, gradeWarn,
+			"accepts %s: CBC mode, outside NSA and Mozilla Intermediate (certbot) guidance",
+			"rejects CBC suites: AES-GCM and ChaCha20-Poly1305 only",
+			"drop the ECDHE-*-CBC suites and keep ECDHE with AES-GCM or ChaCha20-Poly1305 (Mozilla Intermediate)"),
 	)
 	cert, leaf := probeCertFinding(chain, host)
 	r.Certificate = leaf

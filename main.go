@@ -1241,7 +1241,8 @@ AUDIT OPTIONS (weeb audit URL)  — grade a page's security headers
 
 PROBE OPTIONS (weeb probe HOST|URL)  — a site's whole transport security
   One report: which TLS versions (1.0-1.3) the server accepts, whether it
-  takes RC4/3DES or static-RSA (no forward secrecy) suites, the certificate's
+  takes RC4/3DES, static-RSA (no forward secrecy) or CBC suites (a warning:
+  NSA and Mozilla Intermediate guidance want AEAD only), the certificate's
   trust and expiry, whether plain http redirects permanently to https on the
   same host, and the security headers 'weeb audit' grades. A port belongs to
   the URL's scheme (https for a bare host); the other scheme keeps 80/443.
