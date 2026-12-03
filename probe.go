@@ -1,7 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -21,7 +24,7 @@ import (
 
 // `weeb probe HOST` is a one-shot transport-security report for a site. It
 // asks the server, one handshake per question, which TLS versions it accepts,
-// whether it still takes RC4/3DES or static-RSA cipher suites, and what
+// whether it still takes RC4/3DES, static-RSA or CBC cipher suites, and what
 // certificate it presents; it walks the plain-http entry point to see whether
 // it upgrades to https; and it grades the https page's security headers the
 // way `weeb audit` does. Every check is an auditFinding, so the table, --json
@@ -130,6 +133,7 @@ type probeProtocol struct {
 type probeConn struct {
 	Version     string `json:"version"`
 	Cipher      string `json:"cipher"`
+	KeyExchange string `json:"key_exchange,omitempty"` // group, e.g. X25519MLKEM768
 	ALPN        string `json:"alpn,omitempty"`
 	OCSPStapled bool   `json:"ocsp_stapled"`
 }
@@ -248,6 +252,16 @@ func probeWeakSuite(name string) bool {
 
 func probeStaticRSASuite(name string) bool { return strings.HasPrefix(name, "TLS_RSA_") }
 
+// probeCBCSuite matches the ECDHE suites in CBC mode, AES-CBC with HMAC-SHA1
+// or SHA-256. They aren't broken, but they fall outside both NSA guidance
+// (2021's "Eliminating Obsolete TLS Protocol Configurations" and CNSA, which
+// list only GCM suites) and Mozilla's Intermediate profile, the one certbot
+// follows: AEAD suites only, AES-GCM or ChaCha20-Poly1305. Static RSA and
+// 3DES have checks of their own.
+func probeCBCSuite(name string) bool {
+	return strings.HasPrefix(name, "TLS_ECDHE_") && strings.Contains(name, "_CBC_") && !probeWeakSuite(name)
+}
+
 var probeVersions = []uint16{tls.VersionTLS10, tls.VersionTLS11, tls.VersionTLS12, tls.VersionTLS13}
 
 // probeTLSRun is the raw outcome of every handshake a probe makes.
@@ -256,7 +270,17 @@ type probeTLSRun struct {
 	versions  []probeAttempt // one per probeVersions entry
 	weak      probeAttempt   // only RC4 and 3DES suites offered
 	staticRSA probeAttempt   // only static-RSA key exchange offered
+	cbc       probeAttempt   // only ECDHE AES-CBC suites offered
+	pq1024    probeAttempt   // TLS 1.3, only ML-KEM-1024 key exchange offered
+	pq768     probeAttempt   // TLS 1.3, only ML-KEM-768 hybrids offered
 }
+
+// The post-quantum key exchange groups the probe offers. CNSA 2.0 asks for
+// ML-KEM-1024; ML-KEM-768 hybrids are what browsers and CDNs deploy.
+var (
+	probePQ1024 = []tls.CurveID{tls.SecP384r1MLKEM1024}
+	probePQ768  = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768}
+)
 
 // runProbeTLS makes every handshake concurrently.
 func runProbeTLS(t probeTargets, timeout time.Duration) probeTLSRun {
@@ -293,13 +317,21 @@ func runProbeTLS(t probeTargets, timeout time.Duration) probeTLSRun {
 	}
 	wg.Go(func() { run.weak = probeHandshake(t.addr, legacy(probeSuites(probeWeakSuite)), timeout) })
 	wg.Go(func() { run.staticRSA = probeHandshake(t.addr, legacy(probeSuites(probeStaticRSASuite)), timeout) })
+	wg.Go(func() { run.cbc = probeHandshake(t.addr, legacy(probeSuites(probeCBCSuite)), timeout) })
+	pq := func(groups []tls.CurveID) *tls.Config {
+		c := base()
+		c.MinVersion, c.MaxVersion, c.CurvePreferences = tls.VersionTLS13, tls.VersionTLS13, groups
+		return c
+	}
+	wg.Go(func() { run.pq1024 = probeHandshake(t.addr, pq(probePQ1024), timeout) })
+	wg.Go(func() { run.pq768 = probeHandshake(t.addr, pq(probePQ768), timeout) })
 	wg.Wait()
 	return run
 }
 
 // reachable reports whether any handshake got as far as a TCP connection.
 func (r probeTLSRun) reachable() bool {
-	if r.main.dialed || r.weak.dialed || r.staticRSA.dialed {
+	if r.main.dialed || r.weak.dialed || r.staticRSA.dialed || r.cbc.dialed || r.pq1024.dialed || r.pq768.dialed {
 		return true
 	}
 	for _, v := range r.versions {
@@ -336,7 +368,7 @@ func (r *probeReport) tlsSection(run probeTLSRun, host string) probeSection {
 		s := run.main.state
 		r.Conn = &probeConn{
 			Version: tls.VersionName(s.Version), Cipher: tls.CipherSuiteName(s.CipherSuite),
-			ALPN: s.NegotiatedProtocol, OCSPStapled: len(s.OCSPResponse) > 0,
+			KeyExchange: probeGroupName(s.CurveID), ALPN: s.NegotiatedProtocol, OCSPStapled: len(s.OCSPResponse) > 0,
 		}
 	}
 
@@ -371,10 +403,18 @@ func (r *probeReport) tlsSection(run probeTLSRun, host string) probeSection {
 			"accepts %s: static RSA key exchange, so a stolen key decrypts recorded traffic",
 			"rejects static RSA key exchange",
 			"remove the TLS_RSA_* suites so every handshake uses ECDHE"),
+		probeSuiteFinding("cbc_ciphers", "AEAD ciphers", run.cbc, gradeWarn,
+			"accepts %s: CBC mode, outside NSA and Mozilla Intermediate (certbot) guidance",
+			"rejects CBC suites: AES-GCM and ChaCha20-Poly1305 only",
+			"drop the ECDHE-*-CBC suites and keep ECDHE with AES-GCM or ChaCha20-Poly1305 (Mozilla Intermediate)"),
+		probePQFinding(run, offered),
 	)
 	cert, leaf := probeCertFinding(chain, host)
 	r.Certificate = leaf
 	sec.Findings = append(sec.Findings, cert)
+	if len(chain) > 0 {
+		sec.Findings = append(sec.Findings, probeCertKeyFinding(chain[0]))
+	}
 	return sec
 }
 
@@ -419,6 +459,77 @@ func probeSuiteFinding(id, name string, a probeAttempt, bad auditGrade, badFmt, 
 		f.Grade, f.Reason = gradeWarn, "no answer: "+probeClean(errString(a.err))
 	default:
 		f.Reason = ok
+	}
+	return f
+}
+
+// probeGroupName names a negotiated key exchange group, "" when unknown (a
+// legacy TLS 1.2 handshake without ECDHE).
+func probeGroupName(id tls.CurveID) string {
+	if id == 0 {
+		return ""
+	}
+	return id.String()
+}
+
+// probePQFinding grades post-quantum key exchange. NSA's December 2026
+// advisory tells NSS operators to move to CNSA 2.0 now, because traffic
+// recorded today can be decrypted later; CNSA 2.0 key establishment is
+// ML-KEM-1024. Mozilla's post-quantum post of the same week asks web servers
+// for X25519MLKEM768, or P-384 key exchange where that can't be deployed.
+// Public sites aren't NSS, so falling short of CNSA 2.0 is a warning, never a
+// failure: ML-KEM-1024 passes; ML-KEM-768 (Mozilla's bar, not NSA's) and no
+// ML-KEM at all both warn.
+func probePQFinding(run probeTLSRun, offered map[uint16]bool) auditFinding {
+	f := auditFinding{ID: "pq_key_exchange", Name: "Post-quantum key exchange", Grade: gradeWarn}
+	const fix = "offer SecP384r1MLKEM1024 alongside X25519MLKEM768 (OpenSSL 3.5+; nginx: ssl_ecdh_curve SecP384r1MLKEM1024:X25519MLKEM768:X25519)"
+	switch a, b := run.pq1024, run.pq768; {
+	case a.ok():
+		f.Grade = gradePass
+		f.Value = probeGroupName(a.state.CurveID)
+		f.Reason = f.Value + ": ML-KEM-1024, meets CNSA 2.0"
+	case b.ok():
+		f.Value = probeGroupName(b.state.CurveID)
+		f.Reason = f.Value + ": meets Mozilla's post-quantum ask; NSA (CNSA 2.0, Dec 2026) wants ML-KEM-1024"
+		f.Fix = fix
+	case !a.dialed || probeUnsure(a.err) || !b.dialed || probeUnsure(b.err):
+		f.Reason = "no answer: " + probeClean(errString(cmp.Or(a.err, b.err)))
+	case !offered[tls.VersionTLS13]:
+		f.Reason = "needs TLS 1.3, which isn't offered; NSA and Mozilla (Dec 2026) both ask for ML-KEM key exchange"
+		f.Fix = "turn on TLS 1.3, then " + fix + "; until then, allow P-384 key exchange (Mozilla)"
+	default:
+		f.Reason = "no ML-KEM: traffic recorded today could be decrypted later; NSA and Mozilla (Dec 2026) both ask for it"
+		f.Fix = fix
+	}
+	return f
+}
+
+// probeCertKeyFinding grades the leaf's key against Let's Encrypt's December
+// 2026 recommendations (ECDSA P-384, or RSA 3072). Mozilla is weighing moves
+// away from P-256 in the Web PKI too. RSA under 2048 bits fails; P-256 and
+// RSA 2048, still what most sites serve, only warn.
+func probeCertKeyFinding(leaf *x509.Certificate) auditFinding {
+	f := auditFinding{ID: "cert_key", Name: "Certificate key", Value: keyType(leaf)}
+	const fix = "request an ECDSA P-384 certificate (certbot: --key-type ecdsa --elliptic-curve secp384r1), or RSA 3072"
+	const why = "; Let's Encrypt (Dec 2026) recommends ECDSA P-384 or RSA 3072"
+	switch pk := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		switch bits := pk.N.BitLen(); {
+		case bits < 2048:
+			f.Grade, f.Reason, f.Fix = gradeFail, f.Value+": below the 2048-bit minimum", fix
+		case bits < 3072:
+			f.Grade, f.Reason, f.Fix = gradeWarn, f.Value+why, fix
+		default:
+			f.Reason = f.Value
+		}
+	case *ecdsa.PublicKey:
+		if pk.Curve.Params().BitSize < 384 {
+			f.Grade, f.Reason, f.Fix = gradeWarn, f.Value+why, fix
+		} else {
+			f.Reason = f.Value
+		}
+	default:
+		f.Reason = f.Value
 	}
 	return f
 }
@@ -641,6 +752,9 @@ func probeConnLine(rep probeReport) string {
 		return ""
 	}
 	parts := []string{c.Version, c.Cipher}
+	if c.KeyExchange != "" {
+		parts = append(parts, c.KeyExchange)
+	}
 	if c.ALPN != "" {
 		parts = append(parts, "ALPN "+c.ALPN)
 	}
