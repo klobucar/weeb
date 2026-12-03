@@ -12,7 +12,27 @@ weeb is a terminal HTTP client. Build requests and browse responses in an intera
 
 ## Install
 
-Install with Go 1.26 or later.
+### Download a release
+
+Prebuilt binaries run without Go. Pick the archive for your platform under **Assets** on the [latest GitHub release](https://github.com/klobucar/weeb/releases/latest).
+
+| Platform | Archive to download |
+| --- | --- |
+| macOS | `weeb_<version>_darwin_<arch>.tar.gz` |
+| Linux | `weeb_<version>_linux_<arch>.tar.gz` |
+| Windows | `weeb_<version>_windows_<arch>.zip` |
+
+Choose `arm64` for Apple Silicon or other 64-bit ARM systems, and `amd64` for 64-bit Intel or AMD systems. On macOS and Linux, `uname -m` reports `arm64` or `aarch64` for ARM and `x86_64` for Intel or AMD.
+
+On macOS or Linux, extract the archive with `tar -xzf <archive>` using the downloaded filename, then run `./weeb version` from the directory containing the binary. On Windows, extract the ZIP and run `.\weeb.exe version` from the extracted directory in PowerShell.
+
+To run `weeb` from any directory, move the binary into a directory on your `PATH`. To upgrade, download and extract the newer archive for your platform and replace the old binary.
+
+To verify the download, compare the archive's SHA-256 hash with the entry for that filename in the release's `checksums.txt`. Use `shasum -a 256` on macOS, `sha256sum` on Linux, or `Get-FileHash -Algorithm SHA256` in PowerShell, followed by the archive filename.
+
+### Install with Go
+
+With Go 1.26 or later, run the following command. Make sure your Go binary directory is on `PATH` (`GOBIN`, or `$(go env GOPATH)/bin` if `GOBIN` is unset).
 
 ```sh
 go install github.com/klobucar/weeb@latest
