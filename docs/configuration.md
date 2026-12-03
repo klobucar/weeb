@@ -4,6 +4,12 @@
 
 ## Request defaults
 
+Set `WEEB_BASE_URL` to use short paths during a session. In a POSIX shell, this sends one request to `https://example.com/`.
+
+```sh
+WEEB_BASE_URL=https://example.com weeb / --no-tui
+```
+
 | Variable | Effect |
 | --- | --- |
 | `WEEB_BASE_URL` | Resolve relative URLs such as `/me` against this base. |

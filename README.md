@@ -1,39 +1,38 @@
 # weeb
 
-<p align="center">
-  <img src="assets/weeb-header.png" alt="weeb — a colorful terminal HTTP client" width="100%">
-</p>
-
 [![CI](https://github.com/klobucar/weeb/actions/workflows/ci.yml/badge.svg)](https://github.com/klobucar/weeb/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/klobucar/weeb)](https://github.com/klobucar/weeb/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-weeb is a terminal HTTP client. Build requests and browse responses in an interactive interface, or pipe the response body into tools like `jq`. You can paste a curl command, inspect a TLS certificate chain, probe a site's security, or check an endpoint from a monitoring job.
+weeb is a terminal HTTP client for working with APIs and checking HTTPS sites. Build requests and fold responses in the interactive interface, run the same requests from scripts, or probe a site for TLS, redirect, and security header issues.
+
+[Install](#install) · [Quick start](#send-your-first-request) · [Site probe](#probe-a-sites-security) · [Guides](#documentation)
+
+<p align="center">
+  <img src="assets/weeb-header.png" alt="weeb — a colorful terminal HTTP client" width="100%">
+</p>
 
 ## Install
 
-Install with Go 1.26 or later.
+Download the archive for macOS, Linux, or Windows from the [latest GitHub release](https://github.com/klobucar/weeb/releases/latest). Extract it and put the binary on your `PATH`. See the [installation guide](docs/install.md) for archive names, checksums, and upgrades.
+
+If you have Go 1.26 or later, you can also install with Go.
 
 ```sh
 go install github.com/klobucar/weeb@latest
 ```
 
-To build from a checkout, run `go build -o weeb .` from the repository root.
-
 ## Send your first request
+
+Open a request and press **Ctrl+S** to send it. Press **Tab** to move into the response pane, then use **Left/Right** to select a section and **Enter** to expand it.
 
 ```sh
 weeb https://example.com
 ```
 
-Press **Ctrl+S** to send. Use **Tab** to move between fields and into the response pane, where you can expand and collapse sections. Run `weeb` on its own to start with an empty request.
-
-![Building a request, sending it, toggling pretty and raw views, and folding the response](assets/demo.gif)
-
-Pipe the same command to run it once and read the body from stdout. Use `--no-tui` to run it once directly in a terminal.
+Add `--no-tui` to send one request directly. Piping or redirecting stdout also switches to command-line mode.
 
 ```sh
-weeb https://api.example.com/me | jq .
 weeb https://example.com --no-tui
 ```
 
@@ -43,22 +42,24 @@ weeb https://example.com --no-tui
 weeb probe example.com --fix
 ```
 
-One report covers the TLS versions and cipher suites the server accepts, its certificate, whether plain http redirects to https, and its security headers. Add `--fix` to show a one-line fix under each warning and failure. In the interactive interface, press **Ctrl+L** to probe the current URL's host. Add `--json` for scripts or `--check` for monitoring.
+The report shows accepted TLS versions and weak ciphers, certificate trust and expiry, the HTTP-to-HTTPS redirect, and security headers. `--fix` prints a suggested change under each warning or failure. In the interactive interface, press **Ctrl+L** to open the probe for the current URL. See [Site security checks](docs/security-checks.md) for probe options and when to use `audit` or `cert`.
 
-![Probing example.com: TLS versions, ciphers, certificate, the http to https redirect, and security headers, each with a fix](assets/probe.gif)
+![A weeb probe report with TLS, redirect, and security header findings](assets/probe.gif)
 
 ## Documentation
 
-| Guide | Covers |
+| I want to… | Guide |
 | --- | --- |
-| [HTTP from the command line](docs/http.md) | Request flags, output and timing, curl import and export, history, and shell completions |
-| [Interactive interface](docs/tui.md) | Editing requests, folding responses, and keyboard shortcuts |
-| [Request files](docs/request-files.md) | Running `.http` files, file variables, and environments |
-| [TLS certificates](docs/tls.md) | Certificate chains, STARTTLS, SNI, mutual TLS, and PEM export |
-| [Monitoring](docs/monitoring.md) | HTTP and certificate checks, security header audits, site probes, thresholds, exit codes, and JSON verdicts |
-| [Configuration](docs/configuration.md) | Environment variables, default headers, error personas, and logging |
+| Download, verify, install, or upgrade weeb | [Install and upgrade](docs/install.md) |
+| Build a request, fold a response, or browse a local file | [Interactive interface](docs/tui.md) |
+| Script an HTTP request, import curl, or benchmark latency | [HTTP command line](docs/http.md) |
+| Run saved requests with variables and environments | [.http request files](docs/request-files.md) |
+| Check a site's TLS, redirects, or security headers | [Site security checks](docs/security-checks.md) |
+| Inspect a live certificate chain or a PEM/DER file | [TLS certificates](docs/tls.md) |
+| Alert on endpoint failures, latency, or certificate expiry | [Monitoring](docs/monitoring.md) |
+| Set a base URL, default headers, or logging | [Configuration](docs/configuration.md) |
 
-Run `weeb --help` for the command-line reference. If you downloaded a release archive, find the guides in the [GitHub repository](https://github.com/klobucar/weeb).
+Run `weeb --help` for command-line help. Release archive readers can find the guides in the [GitHub repository](https://github.com/klobucar/weeb).
 
 ## Security
 
