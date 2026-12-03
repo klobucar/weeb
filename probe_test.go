@@ -1,7 +1,12 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	stdlog "log"
@@ -177,7 +182,7 @@ func TestProbeLegacyServer(t *testing.T) {
 	}
 	want := map[string]auditGrade{
 		"tls1.0": gradeFail, "tls1.1": gradeFail, "tls1.2": gradePass, "tls1.3": gradeWarn,
-		"weak_ciphers": gradeFail, "forward_secrecy": gradeWarn, "cbc_ciphers": gradeWarn,
+		"weak_ciphers": gradeFail, "forward_secrecy": gradeWarn, "cbc_ciphers": gradeWarn, "pq_key_exchange": gradeWarn,
 		"certificate":   gradeFail, // httptest's cert isn't in the system roots
 		"http_redirect": gradePass,
 		"hsts":          gradePass, "nosniff": gradePass,
@@ -211,7 +216,7 @@ func TestProbeModernServer(t *testing.T) {
 	}
 	want := map[string]auditGrade{
 		"tls1.0": gradePass, "tls1.1": gradePass, "tls1.2": gradePass, "tls1.3": gradePass,
-		"weak_ciphers": gradePass, "forward_secrecy": gradePass, "cbc_ciphers": gradeWarn,
+		"weak_ciphers": gradePass, "forward_secrecy": gradePass, "cbc_ciphers": gradeWarn, "pq_key_exchange": gradePass,
 		"http_redirect": gradeFail,
 		"headers":       gradeFail, // untrusted cert and no -k: headers not fetched
 	}
@@ -226,7 +231,7 @@ func TestProbeModernServer(t *testing.T) {
 			t.Errorf("headers reason = %q", f.Reason)
 		}
 	}
-	if rep.Conn == nil || rep.Conn.Version != "TLS 1.3" || rep.Conn.ALPN != "h2" {
+	if rep.Conn == nil || rep.Conn.Version != "TLS 1.3" || rep.Conn.ALPN != "h2" || rep.Conn.KeyExchange == "" {
 		t.Errorf("default handshake = %+v, want TLS 1.3 + h2", rep.Conn)
 	}
 
@@ -280,6 +285,72 @@ func TestProbeCBCSuite(t *testing.T) {
 	} {
 		if got := probeCBCSuite(name); got != want {
 			t.Errorf("probeCBCSuite(%s) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// Post-quantum key exchange: ML-KEM-1024 passes; the ML-KEM-768 hybrid
+// browsers use and classical-only key exchange both warn, never fail.
+func TestProbePQKeyExchange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		groups []tls.CurveID
+		grade  auditGrade
+		value  string
+		reason string
+	}{
+		{"mlkem1024", []tls.CurveID{tls.SecP384r1MLKEM1024, tls.X25519}, gradePass, "SecP384r1MLKEM1024", "meets CNSA 2.0"},
+		{"mlkem768", []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, gradeWarn, "X25519MLKEM768", "wants ML-KEM-1024"},
+		{"classical", []tls.CurveID{tls.X25519, tls.CurveP384}, gradeWarn, "", "no ML-KEM"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tg := probeServers(t, &tls.Config{CurvePreferences: tc.groups}, nil)
+			rep, err := probe(tg, probeOptions{timeout: 5 * time.Second, insecure: true}, testProbeClient())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range rep.findings() {
+				if f.ID != "pq_key_exchange" {
+					continue
+				}
+				if f.Grade != tc.grade || f.Value != tc.value || !strings.Contains(f.Reason, tc.reason) {
+					t.Errorf("got %s %q %q, want %s %q ~%q", f.Grade, f.Value, f.Reason, tc.grade, tc.value, tc.reason)
+				}
+				return
+			}
+			t.Error("no pq_key_exchange finding")
+		})
+	}
+}
+
+func TestProbeCertKeyFinding(t *testing.T) {
+	rsaKey := func(bits int) *rsa.PublicKey {
+		k, err := rsa.GenerateKey(rand.Reader, bits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &k.PublicKey
+	}
+	ecKey := func(c elliptic.Curve) *ecdsa.PublicKey {
+		k, err := ecdsa.GenerateKey(c, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &k.PublicKey
+	}
+	for _, tc := range []struct {
+		key   any
+		grade auditGrade
+	}{
+		{rsaKey(1024), gradeFail},
+		{rsaKey(2048), gradeWarn},
+		{rsaKey(3072), gradePass},
+		{ecKey(elliptic.P256()), gradeWarn},
+		{ecKey(elliptic.P384()), gradePass},
+	} {
+		f := probeCertKeyFinding(&x509.Certificate{PublicKey: tc.key})
+		if f.Grade != tc.grade {
+			t.Errorf("%s: %s (%s), want %s", f.Value, f.Grade, f.Reason, tc.grade)
 		}
 	}
 }

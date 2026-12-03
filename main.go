@@ -1241,11 +1241,14 @@ AUDIT OPTIONS (weeb audit URL)  — grade a page's security headers
 
 PROBE OPTIONS (weeb probe HOST|URL)  — a site's whole transport security
   One report: which TLS versions (1.0-1.3) the server accepts, whether it
-  takes RC4/3DES, static-RSA (no forward secrecy) or CBC suites (a warning:
-  NSA and Mozilla Intermediate guidance want AEAD only), the certificate's
-  trust and expiry, whether plain http redirects permanently to https on the
+  takes RC4/3DES, static-RSA (no forward secrecy) or CBC suites, whether it
+  negotiates post-quantum ML-KEM key exchange, the certificate's trust,
+  expiry and key, whether plain http redirects permanently to https on the
   same host, and the security headers 'weeb audit' grades. A port belongs to
   the URL's scheme (https for a bare host); the other scheme keeps 80/443.
+  CBC suites, key exchange without ML-KEM-1024 and P-256 or RSA-2048
+  certificates warn, never fail: they follow the December 2026 NSA (CNSA 2.0),
+  Mozilla and Let's Encrypt guidance, which most sites don't meet yet.
   In the TUI, ctrl+l probes the URL's host (f there shows the fixes). Exits 0
   once reported (1 if neither https nor http answers).
   -H, --header "K: V"   header for the https page fetch (repeatable); plain
