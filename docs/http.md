@@ -8,9 +8,10 @@ weeb [METHOD] URL [OPTIONS]
 
 The method defaults to `GET`, or `POST` when you supply a body without an explicit method. A host without a scheme uses `http://`. When `WEEB_BASE_URL` is set, you can use a relative URL such as `/me`. Flags can go before or after the method and URL.
 
-A request opens the interactive builder in a terminal. Piping or redirecting stdout, piping a body into stdin, or passing a flag such as `--no-tui` runs a single request.
+A request opens the interactive builder in a terminal. Add `--no-tui` to send it immediately and print the response. Piping or redirecting stdout or piping a body into stdin also runs a single request. Replace `api.example.com` in the examples with your API's host.
 
 ```sh
+weeb https://example.com --no-tui
 weeb https://api.example.com/me | jq .
 
 weeb POST https://api.example.com/users \
@@ -103,6 +104,26 @@ weeb history --clear  # Delete local request history
 weeb records attempted HTTP requests in `weeb/history.jsonl` under your user cache directory. The file is trimmed to the newest 500 entries when it grows past 1,000. Set `WEEB_HISTORY=0` to disable recording and the history command.
 
 History redacts values from credential headers such as `Authorization` and `Cookie`, as well as headers whose names contain `token`, `secret`, or `key`. Replay can supply those headers from your current `WEEB_TOKEN` and `WEEB_HEADERS`. Replay is disabled for entries with redacted URL passwords, query values, or JSON or form fields. For request bodies over 4 KiB, history stores the size and disables replay.
+
+## Latency benchmarks
+
+Use `--repeat` to send the same request multiple times and report request counts, throughput, status codes, errors, and latency percentiles by phase. Benchmark runs discard response bodies and skip request history.
+
+```sh
+weeb https://api.example.com/health --repeat 200 --concurrency 8
+weeb https://api.example.com/health --repeat 20 --fresh --json
+```
+
+| Option | Effect |
+| --- | --- |
+| `--repeat N` | Send N requests and report min, p50, p90, p99, and max timings. Implies headless mode. |
+| `--concurrency C` | Run up to C requests at once. The default is 1. |
+| `--fresh` | Disable connection reuse to measure the connection setup for each request. |
+| `--json` | Emit the summary as one JSON object. |
+
+With connection pooling, DNS, TCP connect, and TLS timings only include requests that incurred those phases. Wait measures time from sending the request to receiving the first response byte. Total includes the full request. `--timeout` applies per request. Benchmark mode is incompatible with `--check`, `-o`, `-i`, `--to-curl`, and `--cookie-jar`.
+
+Press **Ctrl+C** to stop and print a summary of completed requests. Press it again to exit immediately. The exit code is 1 if any completed request failed or returned status 400 or higher. JSON metrics include `.phases.total.p99_ms`, `.status["200"]`, `.errors`, and `.error_causes`.
 
 ## Shell completions
 

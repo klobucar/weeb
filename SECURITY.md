@@ -2,13 +2,7 @@
 
 ## Supported versions
 
-weeb is pre-1.0, so only the latest release gets security fixes. Please
-upgrade before reporting.
-
-| Version | Supported |
-|---------|-----------|
-| 0.5.x   | ✅ |
-| < 0.5   | ❌ |
+Only the latest release receives security fixes. Please [upgrade](docs/install.md) before reporting.
 
 ## Reporting a vulnerability
 

@@ -4,6 +4,27 @@
 
 Use `weeb run` to list or send requests from a `.http` file created for the VS Code REST Client or JetBrains HTTP Client.
 
+## Run your first file
+
+Save this as `example.http`.
+
+```http
+### Example homepage
+# @name home
+GET https://example.com
+```
+
+```sh
+weeb run example.http
+weeb run example.http home --no-tui
+```
+
+The first command lists the saved requests. The second sends `home` and prints the response. Omit `--no-tui` at a terminal to open the request in the interactive form and send it with **Ctrl+S**. Piping stdout also sends the request directly.
+
+## Save requests with variables
+
+This example shows a two-request collection with a shared base URL, a body read from a file, and a token read from the environment. Replace the host and endpoints with your own.
+
 ```http
 @base = https://api.example.com
 @token = {{$processEnv API_TOKEN}}
@@ -30,7 +51,7 @@ weeb run api.http 2
 weeb run api.http me --env dev
 ```
 
-Omit the selector to list requests by number, name or title, method, and URL. Selecting a request opens it in the interactive form. Piping stdout or adding `--no-tui` sends it once and writes the body to stdout. The usual [request defaults](configuration.md#request-defaults) still apply.
+Select a request by name or its number in the listing. The usual [request defaults](configuration.md#request-defaults) still apply.
 
 ## File syntax
 

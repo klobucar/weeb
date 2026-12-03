@@ -5,9 +5,10 @@
 Run `weeb` for an empty request or pass a URL to prefill the form. Use **Tab** to move between fields, **Left/Right** to choose a method, and **Ctrl+S** to send.
 
 ```sh
-weeb POST https://api.example.com/users \
-  -H 'Content-Type: application/json' -d @body.json
+weeb https://example.com
 ```
+
+![Building a request, sending it, toggling pretty and raw views, and folding the response](../assets/demo.gif)
 
 ## Browse a response
 
@@ -33,7 +34,8 @@ weeb uses the response's content type to identify the format. For generic conten
 | **Ctrl+S** | Send the request |
 | **Esc** | Stop the request or stream in progress |
 | **Ctrl+T** | [Inspect the TLS certificate chain](tls.md) for the current URL |
-| **Ctrl+L** | [Probe the current URL's host](monitoring.md#site-probes): TLS versions, ciphers, certificate, http→https redirect, and security headers. Press **F** in the focused report to show or hide fixes, and **Ctrl+L** again to return to the response |
+| **Ctrl+L** | Open the [site probe](security-checks.md#probe-from-the-interactive-interface) for the current URL, or return to the response |
+| **f** | Toggle suggestions when the probe pane has focus |
 | **Ctrl+X** | Show and copy the equivalent curl command |
 | **y / Shift+Y** | Copy the selected path or value when the response pane has focus |
 | **Ctrl+P** | Toggle the formatted body view |

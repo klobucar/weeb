@@ -2,7 +2,11 @@
 
 [Back to weeb](../README.md)
 
-Run `weeb cert HOST` to inspect an endpoint's TLS connection. The report includes the certificate chain, expiration dates, subject alternative names (SANs), fingerprints, negotiated protocol and cipher, and OCSP and certificate transparency details. The default port is 443 for direct TLS. You can pass a hostname, a host and port, or an HTTPS URL.
+Run `weeb cert HOST` to inspect an endpoint's TLS connection. The report includes the certificate chain, expiration dates, subject alternative names (SANs), fingerprints, negotiated protocol and cipher, and OCSP and certificate transparency details. For a broader site report that includes the redirect and security headers, use [weeb probe](security-checks.md).
+
+## Inspect a live connection
+
+Pass a hostname, a host and port, or an HTTPS URL. The default port for direct TLS is 443.
 
 ```sh
 weeb cert example.com
