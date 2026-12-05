@@ -4,7 +4,7 @@
 
 | Command | Use it to |
 | --- | --- |
-| `weeb probe example.com` | Check TLS versions and weak cipher suites, certificate trust and expiry, HTTP-to-HTTPS redirects, and security headers in one report. |
+| `weeb probe example.com` | Check TLS versions, weak cipher suites, post-quantum key exchange, certificate trust, expiry, and key, HTTP-to-HTTPS redirects, and security headers in one report. |
 | `weeb audit https://example.com/login` | Check security headers on a specific page after redirects. |
 | `weeb cert example.com` | Inspect the certificate chain and negotiated TLS connection. See [TLS certificates](tls.md). |
 
@@ -22,7 +22,7 @@ weeb probe example.com --json | jq '.sections[].findings[] | select(.grade != "p
 
 | Section | Checks |
 | --- | --- |
-| TLS | One handshake pinned to each of TLS 1.0, 1.1, 1.2, and 1.3. One offering only RC4 and 3DES suites, and one offering only static-RSA key exchange. The certificate's trust, hostname, and expiry. |
+| TLS | One handshake pinned to each of TLS 1.0, 1.1, 1.2, and 1.3. Handshakes offering only RC4 and 3DES suites, only static-RSA key exchange, and only ECDHE AES-CBC suites. Two TLS 1.3 handshakes, one offering only ML-KEM-1024 (`SecP384r1MLKEM1024`) and one offering only the ML-KEM-768 hybrids (`X25519MLKEM768`, `SecP256r1MLKEM768`). The certificate's trust, hostname, expiry, and key. |
 | Plain HTTP | Walks the `http://` URL one redirect at a time until it reaches `https://`. |
 | Security headers | Fetches the `https://` URL and applies the `weeb audit` checks. |
 
@@ -33,10 +33,23 @@ weeb probe example.com --json | jq '.sections[].findings[] | select(.grade != "p
 | TLS 1.3 | offered | absent or no answer | |
 | Weak ciphers | RC4 and 3DES rejected | no answer | an RC4 or 3DES suite accepted |
 | Forward secrecy | static RSA rejected | a `TLS_RSA_*` suite accepted | |
+| AEAD ciphers | CBC suites rejected | an ECDHE AES-CBC suite accepted, or no answer | |
+| Post-quantum key exchange | ML-KEM-1024 (`SecP384r1MLKEM1024`) negotiated | only an ML-KEM-768 hybrid, no ML-KEM, TLS 1.3 absent, or no answer | |
 | Certificate | trusted, 30 days or more left | trusted, 14–29 days left | untrusted, wrong host, expired, or under 14 days left |
+| Certificate key | ECDSA P-384 or larger, RSA 3072 or larger, Ed25519 | ECDSA P-256, RSA 2048–3071 | RSA under 2048 |
 | HTTPS redirect | 301 or 308 directly to HTTPS on the same host, or plain HTTP is unavailable | temporary redirect or a first hop that does not go directly to same-host HTTPS | content served over HTTP, or redirects never reach HTTPS |
 
 `--fix` shows a suggested change for each warning or failure. JSON reports include suggestions in the `fix` field when available.
+
+### Post-quantum and December 2026 guidance
+
+The AEAD ciphers, post-quantum key exchange, and certificate key checks follow guidance published in December 2026. Most sites don't meet it yet, so falling short warns and never fails. The one exception is an RSA key under 2048 bits.
+
+- **Post-quantum key exchange.** NSA advises an [immediate transition to post-quantum cryptography](https://www.nsa.gov/). Its CNSA 2.0 suite uses ML-KEM-1024 for key establishment. Mozilla asks web servers for [`X25519MLKEM768`](https://blog.mozilla.org/en/mozilla/post-quantum-transition/), or P-384 key exchange where that can't be deployed. A server that offers only ML-KEM-768 meets Mozilla's request but not CNSA 2.0, so it warns. Probe offers ML-KEM-1024 as the `SecP384r1MLKEM1024` hybrid.
+- **Certificate key.** Let's Encrypt [recommends](https://letsencrypt.org/2026/12/03/crypto-algorithms) ECDSA P-384, or RSA 3072, as the default for new certificates. With certbot, request one with `--key-type ecdsa --elliptic-curve secp384r1`.
+- **AEAD ciphers.** NSA guidance and Mozilla's Intermediate profile allow only AES-GCM and ChaCha20-Poly1305 suites on TLS 1.2. Go servers with default settings still accept ECDHE-CBC suites, so they get this warning.
+
+The report's connection line and the JSON `tls.key_exchange` field show the key exchange group of the default handshake, for example `X25519MLKEM768`.
 
 ### Probe from the interactive interface
 
